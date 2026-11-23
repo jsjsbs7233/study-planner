@@ -1,0 +1,90 @@
+rules_version = '2';
+
+// 학습 계획 관리 서비스 Security Rules
+// - 모든 데이터는 본인(ownerId == 로그인 UID)만 읽고 쓸 수 있다.
+// - 화면에서 버튼을 숨기는 것과 별개로, 서비스 규칙(상태 전환, 완료 후 수정 금지,
+//   시작 전 계획만 삭제 등)을 저장 단계에서 한 번 더 강제한다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(data) {
+      return signedIn() && data.ownerId == request.auth.uid;
+    }
+
+    function isDate(value) {
+      return value is string && value.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function validPlan(d) {
+      return d.keys().hasOnly(['ownerId', 'title', 'subject', 'memo', 'dueDate', 'targetMinutes', 'status', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 1 && d.title.size() <= 50
+        && d.subject is string && d.subject.size() <= 20
+        && d.memo is string && d.memo.size() <= 300
+        && isDate(d.dueDate)
+        && d.targetMinutes is int && d.targetMinutes >= 10 && d.targetMinutes <= 100000
+        && d.status in ['todo', 'in_progress', 'done', 'archived'];
+    }
+
+    // State 패턴(src/domain/planStates.js)과 같은 상태 전환 규칙
+    function validTransition(from, to) {
+      return from == to
+        || (from == 'todo' && to in ['in_progress', 'archived'])
+        || (from == 'in_progress' && to in ['done', 'archived'])
+        || (from == 'done' && to in ['in_progress', 'archived'])
+        || (from == 'archived' && to == 'in_progress');
+    }
+
+    // 내용 수정·기록 추가/삭제가 가능한 상태
+    function editable(status) {
+      return status in ['todo', 'in_progress'];
+    }
+
+    match /plans/{planId} {
+      allow read: if isOwner(resource.data);
+
+      allow create: if isOwner(request.resource.data)
+        && validPlan(request.resource.data)
+        && request.resource.data.status == 'todo';
+
+      allow update: if isOwner(resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && validPlan(request.resource.data)
+        && validTransition(resource.data.status, request.resource.data.status)
+        // 완료·보관된 계획은 상태 변경만 허용 (내용 수정 거절)
+        && (editable(resource.data.status)
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
+
+      // 기록이 쌓인(진행 중 이후) 계획은 삭제 대신 보관
+      allow delete: if isOwner(resource.data) && resource.data.status == 'todo';
+    }
+
+    match /records/{recordId} {
+      function planData(planId) {
+        return get(/databases/$(database)/documents/plans/$(planId)).data;
+      }
+
+      allow read: if isOwner(resource.data);
+
+      allow create: if isOwner(request.resource.data)
+        && request.resource.data.keys().hasOnly(['ownerId', 'planId', 'studyDate', 'minutes', 'memo', 'createdAt'])
+        && request.resource.data.planId is string
+        && isDate(request.resource.data.studyDate)
+        && request.resource.data.minutes is int
+        && request.resource.data.minutes >= 1 && request.resource.data.minutes <= 1440
+        && request.resource.data.memo is string && request.resource.data.memo.size() <= 200
+        && exists(/databases/$(database)/documents/plans/$(request.resource.data.planId))
+        && planData(request.resource.data.planId).ownerId == request.auth.uid
+        && editable(planData(request.resource.data.planId).status);
+
+      // 기록은 수정하지 않고 삭제 후 다시 추가
+      allow update: if false;
+
+      allow delete: if isOwner(resource.data)
+        && editable(planData(resource.data.planId).status);
+    }
+  }
+}

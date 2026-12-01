@@ -156,6 +156,9 @@ export default function PlanDetailPage() {
               <li key={record.id}>
                 <span className="record-date">{record.studyDate}</span>
                 <strong>{formatMinutes(record.minutes)}</strong>
+                {record.pending && (
+                  <span className="pending-tag" title="서버에 아직 반영되지 않아 달성률에 포함하지 않았습니다">저장 대기</span>
+                )}
                 <span className="record-memo">{record.memo}</span>
                 {state.canManageRecords() && (
                   <button

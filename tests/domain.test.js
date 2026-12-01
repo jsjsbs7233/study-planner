@@ -125,6 +125,11 @@ describe('달성률 계산', () => {
     expect(over.remainingMinutes).toBe(0);
   });
 
+  it('서버에 반영되지 않은(저장 대기) 기록은 달성률에 포함하지 않는다 (Issue #1)', () => {
+    const progress = calculateProgress(plan, [{ minutes: 30 }, { minutes: 10, pending: true }]);
+    expect(progress).toMatchObject({ totalMinutes: 30, rate: 15, recordCount: 1 });
+  });
+
   it('마감이 지난 미완료 계획만 지연으로 표시', () => {
     expect(isOverdue(plan, TODAY)).toBe(true);
     expect(isOverdue({ ...plan, status: STATUS.DONE }, TODAY)).toBe(false);

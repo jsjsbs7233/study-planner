@@ -22,7 +22,10 @@ export function PlanCard({ plan, today }) {
         <span className="subject">{plan.subject}</span>
         <span className={`dday ${plan.overdue ? 'late' : ''}`}>{dDayLabel(plan.dueDate, today)}</span>
       </div>
-      <h3>{plan.title}</h3>
+      <h3>
+        {plan.title}
+        {plan.pending && <span className="pending-tag">저장 대기</span>}
+      </h3>
       <ProgressBar rate={plan.progress.rate} />
       <div className="plan-card-foot">
         <span>

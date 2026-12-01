@@ -1,7 +1,11 @@
 import { STATUS, createPlanState } from './planStates.js';
 
-/** 계획 1개의 달성 현황: 누적 학습 시간 / 목표 시간 */
-export function calculateProgress(plan, records) {
+/**
+ * 계획 1개의 달성 현황: 누적 학습 시간 / 목표 시간
+ * 서버에 아직 반영되지 않은 기록(pending)은 저장이 확정되지 않았으므로 계산에서 뺀다. (Issue #1)
+ */
+export function calculateProgress(plan, allRecords) {
+  const records = allRecords.filter((r) => !r.pending);
   const totalMinutes = records.reduce((sum, r) => sum + r.minutes, 0);
   const rate = plan.targetMinutes > 0 ? Math.min(100, Math.floor((totalMinutes / plan.targetMinutes) * 100)) : 0;
   return {

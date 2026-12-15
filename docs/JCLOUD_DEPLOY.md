@@ -32,6 +32,14 @@ scp -i <키파일> -P <SSH 포트> -r dist/* ubuntu@<JCloud 주소>:/var/www/stu
 scp -i <키파일> -P <SSH 포트> deploy/nginx.conf ubuntu@<JCloud 주소>:/tmp/study-planner.conf
 ```
 
+업로드 후 인스턴스에서 읽기 권한을 맞춥니다. Windows에서 `scp`로 올리면 `assets` 폴더가 `drwx------`로 만들어져
+nginx가 JS·CSS를 읽지 못하고(403) **화면이 하얗게 나옵니다.** (실제 배포 중 겪은 문제)
+
+```bash
+chmod 755 /var/www/study-planner /var/www/study-planner/assets
+chmod 644 /var/www/study-planner/index.html /var/www/study-planner/assets/*
+```
+
 ## 4. nginx 설정 적용 (최초 1회)
 
 인스턴스에서 실행:
@@ -59,6 +67,15 @@ sudo nginx -t && sudo systemctl reload nginx
 - [ ] 상세 페이지에서 새로고침 (404 없이 그대로 표시)
 - [ ] 로그아웃 후 재로그인 → 데이터 유지
 
+## 이 프로젝트의 실제 배포 값
+
+| 항목 | 값 |
+|------|-----|
+| 서비스 주소 | http://s.jedutools.io:22071 |
+| SSH | `ssh -i <키파일> -p 12071 ubuntu@s.jedutools.io` |
+| 인스턴스 | Ubuntu 24.04, 사양 micro, 내부 IP 10.0.2.71 |
+| 포트 규칙 | 내부 IP `10.0.2.71` 기준 SSH는 `1`+`2`+`071` = 12071, 웹(80)은 `2`+`2`+`071` = 22071 |
+
 ## 재배포
 
-코드 수정 후에는 1번(빌드)과 3번(업로드)만 다시 하면 됩니다.
+코드 수정 후에는 1번(빌드)과 3번(업로드, 권한 설정 포함)만 다시 하면 됩니다.

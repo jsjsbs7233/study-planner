@@ -142,9 +142,9 @@ flowchart TB
 ### 3.2 Singleton — `FirebaseClient`
 
 - **문제.** `initializeApp()`을 여러 번 호출하면 duplicate app 오류가 납니다. Auth 인스턴스가 여러 개 생기면 로그인 상태가 서로 어긋날 수 있습니다.
-- **선택 이유.** 연결 객체는 앱 전체에 정확히 하나만 있어야 합니다. 그리고 그 하나를 어디서든 같은 방법으로 얻을 수 있어야 합니다.
-- **다른 방법과의 차이.** 모듈 최상단에서 `export const db = ...`로 내보내는 방법도 있습니다. 하지만 이 방법은 import하는 순간 바로 초기화됩니다. 그래서 설정값이 빠졌을 때 오류를 잡아 안내하기 어렵고, `new`로 객체를 또 만드는 것도 막을 수 없습니다.
-- **구조.** 클래스 안의 `static #instance`에 객체를 보관합니다. 생성자는 `#creating` 플래그로 막혀 있어서 `getInstance()`를 거쳐야만 객체를 만들 수 있습니다.
+- **선택 이유.** Firebase 연결 객체(app, auth, db)는 앱 전체에 정확히 하나만 있어야 하고, 어디서든 같은 방법으로 얻을 수 있어야 합니다.
+- **다른 방법과의 차이.** 모듈 최상단에서 `export const db = ...`로 내보내면 import하는 순간 초기화되어, 설정값이 빠졌을 때 오류를 잡아 안내하기 어렵고 `new`로 객체를 또 만드는 것도 막을 수 없습니다.
+- **구조.** `static #instance`에 유일한 객체를 보관합니다. 생성자는 `#creating` 플래그가 켜져 있을 때만 통과하므로 `getInstance()`를 거쳐야만 객체가 만들어집니다. 사용하는 쪽은 `appServices.js` 한 곳입니다.
 
 ```mermaid
 classDiagram
@@ -154,11 +154,15 @@ classDiagram
     +app
     +auth
     +db
-    +static getInstance()
+    +static getInstance() FirebaseClient
   }
+  class createAppServices {
+    <<function>>
+  }
+  createAppServices ..> FirebaseClient : getInstance()
 ```
 
-- **핵심 코드** (`src/data/firebaseClient.js`)
+- **핵심 코드** (`src/data/firebaseClient.js` · `FirebaseClient.getInstance`)
 ```js
 static getInstance() {
   if (!FirebaseClient.#instance) {
@@ -169,16 +173,43 @@ static getInstance() {
   return FirebaseClient.#instance;
 }
 ```
-- **검증.** `tests/singleton.test.js`에서 확인했습니다. 두 번 호출한 결과가 `toBe`로 같은 객체였고, `initializeApp`은 1회만 호출되었습니다. `new FirebaseClient()`를 직접 호출하면 예외가 납니다.
-- **한계.** 테스트할 때는 Firebase SDK를 mock으로 바꿔야 합니다.
+- **전후 비교.** 적용 전에는 Firebase를 쓰는 파일마다 `initializeApp`과 `getAuth`를 호출할 수 있어 초기화 위치가 흩어집니다. 적용 후에는 초기화가 `FirebaseClient` 한 곳에서만 일어나고, 설정값 누락도 이곳에서 한 번만 검사합니다.
+- **검증.** `tests/singleton.test.js` 2개: 두 번 호출한 결과가 `toBe`로 같은 객체이고 `initializeApp`은 1회만 호출됨, `new FirebaseClient()`를 직접 호출하면 예외 발생.
+- **한계.** 전역 상태라서 테스트할 때는 Firebase SDK를 mock으로 바꿔야 합니다.
 
 ### 3.3 Repository — `FirestorePlanRepository`, `FirestoreRecordRepository`
 
-- **문제.** 컴포넌트마다 `collection`, `query`, `where`, `onSnapshot`을 직접 호출하면 두 가지가 어렵습니다. 하나는 Firestore 경로나 쿼리를 바꾸는 일이고, 다른 하나는 서비스 규칙을 테스트하는 일입니다.
-- **선택 이유.** 데이터 접근을 `subscribeByOwner`, `create`, `update`, `delete` 같은 의미 단위 메서드로 감쌌습니다. 서비스는 Firestore를 몰라도 됩니다.
-- **다른 방법과의 차이.** 함수 몇 개로 나누기만 하면 테스트에서 저장소를 갈아 끼울 수 없습니다. 이 프로젝트는 같은 메서드를 가진 `InMemoryRepository`(`tests/fakes.js`)를 생성자에 주입해서 서비스 규칙을 네트워크 없이 테스트했습니다.
-- **구조.** `StudyPlanService`가 `planRepository`와 `recordRepository`를 가지고 씁니다. 실제 실행에는 `FirestorePlanRepository`를, 테스트에는 `InMemoryRepository`를 넣습니다.
-- **핵심 코드.**
+- **문제.** 컴포넌트마다 `collection`, `query`, `where`, `onSnapshot`을 직접 호출하면 Firestore 경로·쿼리를 바꾸기 어렵고, 서비스 규칙을 네트워크 없이 테스트할 수 없습니다.
+- **선택 이유.** 데이터 접근을 `subscribeByOwner`, `create`, `update`, `delete` 같은 의미 단위 메서드로 감싸, 서비스가 Firestore를 몰라도 되게 했습니다.
+- **다른 방법과의 차이.** 함수 몇 개로 나누기만 하면 테스트에서 저장소를 갈아 끼울 수 없습니다. 이 프로젝트는 같은 메서드를 가진 `InMemoryRepository`(`tests/fakes.js`)를 생성자에 주입해 서비스 규칙을 테스트했습니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class StudyPlanService {
+    -planRepository
+    -recordRepository
+  }
+  class FirestorePlanRepository {
+    +subscribeByOwner(ownerId, onData, onError)
+    +create(plan)
+    +update(planId, fields)
+    +delete(planId)
+  }
+  class FirestoreRecordRepository {
+    +subscribeByOwner(ownerId, onData, onError)
+    +create(record)
+    +delete(recordId)
+  }
+  class InMemoryRepository {
+    테스트용 메모리 저장소
+  }
+  StudyPlanService --> FirestorePlanRepository : 실행 시 주입
+  StudyPlanService --> FirestoreRecordRepository : 실행 시 주입
+  StudyPlanService ..> InMemoryRepository : 테스트 시 주입
+```
+
+- **핵심 코드** (`src/data/repositories.js` · `subscribeOwned`, `create`)
 ```js
 function subscribeOwned(collectionRef, ownerId, onData, onError) {
   const q = query(collectionRef, where('ownerId', '==', ownerId));
@@ -192,108 +223,389 @@ async create(record) {
   return ref.id;
 }
 ```
-- **실제 개선 사례 (Issue #1 → PR #2).** 직접 테스트하다가 오프라인에서 기록을 추가하면 성공처럼 보이는 오류를 발견했습니다. 화면은 30분에서 40분으로 바로 바뀌었지만 버튼은 "저장 중..."에 멈췄고 실패 알림도 없었습니다. 원인은 Firestore가 오프라인 쓰기를 로컬 캐시에 먼저 반영하고, `addDoc`은 서버 응답 전까지 끝나지 않는 동작이었습니다.
-  - 수정은 **저장소 계층 안에서만** 이뤄졌습니다. 모든 쓰기를 `writeGuard`(오프라인이면 즉시 실패, 10초 무응답이면 실패)로 감쌌고, 구독 결과에 `pending`(서버 미반영 여부)을 붙였습니다.
-  - 화면, Command, Facade 코드는 바꾸지 않았는데도 기존 `CommandInvoker`의 실패 알림 경로를 그대로 탔습니다. Repository로 Firestore 접근을 한 곳에 모아 둔 덕분에 변경 범위가 좁았습니다.
-  - 변경 전·후 화면: 수정 전에는 "저장 중..."에 멈추고 40분으로 표시됐고, 수정 후에는 실패 알림과 함께 30분이 유지됩니다. (부록 캡처 B1, B2)
-- **검증.** `tests/service.test.js`의 테스트 9개가 모두 메모리 저장소로 통과했습니다. `tests/writeGuard.test.js` 6개로 오프라인 즉시 실패, 응답 시간 초과, 권한 오류 전달, 실패 시 성공 알림 없음을 확인했습니다.
-- **한계.** 저장소 두 개에 걸친 쓰기는 트랜잭션이 아닙니다. 기록 추가와 상태 전환이 그런 경우입니다. 또 온라인으로 표시되지만 서버에 닿지 않는 경우에는 10초 뒤 실패로 안내하지만, 쓰기는 Firestore 대기열에 남아 연결이 복구되면 반영될 수 있습니다. 이 상태는 "저장 대기" 표시로 구분합니다.
+- **전후 비교 — 실제 개선 사례 (Issue #1 → PR #2).** 직접 테스트하다가 오프라인에서 기록을 추가하면 성공처럼 보이는 오류를 발견했습니다. 화면은 30분에서 40분으로 바로 바뀌었지만 버튼은 "저장 중..."에 멈췄고 실패 알림도 없었습니다. 원인은 Firestore가 오프라인 쓰기를 로컬 캐시에 먼저 반영하고, `addDoc`은 서버 응답 전까지 끝나지 않는 동작이었습니다.
+  - **실패 처리**는 저장소 계층(`repositories.js`, 새 파일 `writeGuard.js`)만 고쳐서 해결했습니다. 모든 쓰기를 `writeGuard`(오프라인이면 즉시 실패, 10초 무응답이면 실패)로 감쌌습니다. Command·Facade 코드는 바꾸지 않았는데도, 저장소가 던진 오류가 기존 `CommandInvoker`의 실패 알림 경로를 그대로 탔습니다.
+  - **"저장 대기" 표시**를 위해서는 구독 결과에 `pending` 값을 붙이고, 달성률 계산(`progress.js`)과 화면 2곳(`PlanDetailPage.jsx`, `PlanBits.jsx`)에 표시를 추가했습니다.
+  - Firestore 접근이 저장소 한 곳에 모여 있었기 때문에 쓰기 방식을 바꾸는 수정이 저장소 안에서 끝났습니다. 수정 전에는 "저장 중..."에 멈추고 40분으로 표시됐고, 수정 후에는 실패 알림과 함께 30분이 유지됩니다. (부록 캡처 B1, B2)
+- **검증.** `tests/service.test.js`의 서비스 테스트 9개가 모두 메모리 저장소로 통과했습니다. `tests/writeGuard.test.js` 6개로 오프라인 즉시 실패, 응답 시간 초과, 권한 오류 전달, 실패 시 성공 알림 없음을 확인했습니다.
+- **한계.** 저장소 두 개에 걸친 쓰기(기록 추가 후 상태 전환)는 트랜잭션이 아닙니다. 또 온라인으로 표시되지만 서버에 닿지 않는 경우에는 10초 뒤 실패로 안내하지만, 쓰기는 Firestore 대기열에 남아 연결이 복구되면 반영될 수 있습니다. 이 상태는 "저장 대기" 표시로 구분합니다.
 
 ### 3.4 Adapter — `planAdapter`, `recordAdapter`
 
-- **문제.** Firestore 문서에는 `Timestamp` 객체가 있고 `id`는 문서 경로에 따로 있습니다. 게다가 `serverTimestamp()`가 확정되기 전에는 그 값이 `null`입니다. 화면이 이런 구조를 직접 다루면 Firestore 타입이 화면 코드 곳곳으로 퍼집니다.
-- **선택 이유.** Firestore가 요구하는 `FirestoreDataConverter` 인터페이스(`toFirestore`/`fromFirestore`)에 맞춘 어댑터를 만들었습니다. 그래서 앱 안에서는 `{ id, createdAt: number }` 같은 평범한 객체만 씁니다.
+- **문제.** Firestore 문서에는 `Timestamp` 객체가 있고 `id`는 문서 경로에 따로 있습니다. `serverTimestamp()`가 확정되기 전에는 값이 `null`입니다. 화면이 이 구조를 직접 다루면 Firestore 타입이 화면 코드 곳곳으로 퍼집니다.
+- **선택 이유.** Firestore가 요구하는 `FirestoreDataConverter` 인터페이스(`toFirestore`/`fromFirestore`)에 맞춘 어댑터를 만들어, 앱 안에서는 `{ id, createdAt: number }` 같은 평범한 객체만 쓰게 했습니다.
 - **다른 방법과의 차이.** 쓸 때마다 `doc.data().createdAt?.toMillis()`처럼 변환하면 같은 코드가 반복되고, 하나라도 빠뜨리면 오류가 납니다.
-- **구조.** 컬렉션에 `collection(db,'plans').withConverter(planAdapter)`로 연결합니다. 이후 Firestore SDK가 어댑터를 호출합니다.
+- **구조.** Client(저장소)는 `withConverter(planAdapter)`로 어댑터를 등록하고, Firestore SDK가 읽고 쓸 때마다 어댑터를 호출합니다.
+
+```mermaid
+classDiagram
+  class FirestoreDataConverter {
+    <<interface>>
+    +toFirestore(model)
+    +fromFirestore(snapshot, options)
+  }
+  class planAdapter
+  class recordAdapter
+  FirestoreDataConverter <|.. planAdapter
+  FirestoreDataConverter <|.. recordAdapter
+  FirestorePlanRepository --> planAdapter : withConverter
+  FirestoreRecordRepository --> recordAdapter : withConverter
+```
+
+- **핵심 코드** (`src/data/firestoreAdapters.js` · `planAdapter.fromFirestore`)
+```js
+fromFirestore(snapshot, options) {
+  const data = snapshot.data({ ...options, serverTimestamps: 'estimate' });
+  return {
+    id: snapshot.id,
+    ownerId: data.ownerId,
+    title: data.title ?? '',
+    targetMinutes: Number(data.targetMinutes ?? 0),
+    status: data.status,
+    createdAt: toMillis(data.createdAt),   // Timestamp → number
+    // ...
+  };
+}
+```
+- **전후 비교.** 적용 전에는 화면·서비스가 `Timestamp`, `snapshot.id`, `null`인 서버 시각을 각자 처리해야 합니다. 적용 후에는 저장소 바깥의 코드가 Firestore 타입을 전혀 import하지 않습니다.
 - **검증.** 새 계획 "운영체제 과제"를 추가하자 새로고침 없이 대시보드에 카드가 바로 나타났습니다. 서버 시각이 확정되기 전에도 `serverTimestamps: 'estimate'`로 추정값을 쓰기 때문에 정렬이 깨지지 않았습니다. (부록 캡처 T1-a)
 - **한계.** 필드를 추가하면 어댑터도 함께 고쳐야 합니다.
 
 ### 3.5 State + Factory Method — `PlanState`, `createPlanState`
 
-- **문제.** "완료된 계획은 수정 불가", "기록이 있으면 삭제 불가", "어떤 상태로 넘어갈 수 있는가" 같은 규칙이 버튼 표시, 서비스 검사, 안내 문구에 `if (status === 'done')` 형태로 흩어졌습니다.
-- **선택 이유.** 상태마다 클래스를 만들었습니다. 각 클래스가 `canEdit()`, `canManageRecords()`, `canDelete()`, `nextActions()`, `statusAfterRecordAdded()`에 스스로 답합니다. 상태를 하나 추가해도 클래스 하나만 만들면 됩니다.
-- **Factory Method.** `createPlanState(status)`는 저장된 문자열을 알맞은 State 객체로 바꿉니다. 모르는 값이 오면 예외를 던집니다.
+- **문제.** "완료된 계획은 수정 불가", "시작 전 계획만 삭제 가능", "어떤 상태로 넘어갈 수 있는가" 같은 규칙이 버튼 표시, 서비스 검사, 안내 문구에 `if (status === 'done')` 형태로 흩어집니다.
+- **선택 이유.** 상태마다 클래스를 만들어 각 클래스가 `canEdit()`, `canManageRecords()`, `canDelete()`, `nextActions()`, `statusAfterRecordAdded()`에 스스로 답하게 했습니다. 상태를 하나 추가해도 클래스 하나만 만들면 됩니다.
+- **다른 방법과의 차이.** 상태별 허용 여부를 표(객체 리터럴)로만 두는 방법도 있지만, "기록을 추가하면 다음 상태는?"이나 "잠긴 이유 문구" 같은 상태별 행동까지 한 곳에 모으려면 클래스가 더 자연스럽습니다.
+- **Factory Method.** `createPlanState(status)`는 저장된 문자열을 알맞은 State 객체로 바꿔 주고, 모르는 값이 오면 예외를 던집니다. 호출하는 쪽은 구체 State 클래스를 알 필요가 없습니다.
 - **구조.**
 
 ```mermaid
 classDiagram
-  PlanState <|-- TodoState
-  PlanState <|-- InProgressState
-  PlanState <|-- DoneState
-  PlanState <|-- ArchivedState
   class PlanState {
+    +status
+    +label
     +canEdit()
     +canManageRecords()
     +canDelete()
     +nextActions()
+    +canTransitionTo(status)
     +statusAfterRecordAdded()
+    +lockedReason()
   }
+  PlanState <|-- TodoState
+  PlanState <|-- InProgressState
+  PlanState <|-- DoneState
+  PlanState <|-- ArchivedState
+  class createPlanState {
+    <<function>>
+    status 문자열 → State 객체
+  }
+  createPlanState ..> PlanState : 반환
+  StudyPlanService ..> createPlanState
+  PlanDetailPage ..> createPlanState
 ```
 
-- **전후 비교.** 상세 화면의 버튼은 `state.nextActions().map(...)`으로 그립니다. 서비스 검사는 `state.canTransitionTo(next)` 한 줄입니다. 화면과 서비스가 같은 규칙 객체를 쓰기 때문에 둘이 어긋나지 않습니다.
-- **검증.** `tests/domain.test.js`의 State 테스트 5개가 통과했습니다. Security Rules의 `validTransition()`과 `editable()`도 같은 표를 따릅니다.
-- **한계.** 규칙이 JS와 Rules 두 곳에 중복되어 있어서 바꿀 때 둘 다 고쳐야 합니다.
+- **핵심 코드** (`src/domain/planStates.js` · `DoneState`, `createPlanState`)
+```js
+class DoneState extends PlanState {
+  nextActions() {
+    return [{ to: STATUS.IN_PROGRESS, label: '다시 진행' }, { to: STATUS.ARCHIVED, label: '보관' }];
+  }
+  lockedReason() { return '완료된 계획은 수정하거나 기록을 바꿀 수 없습니다. ...'; }
+}
+
+export function createPlanState(status) {
+  const state = STATE_INSTANCES[status];
+  if (!state) throw new Error(`알 수 없는 계획 상태입니다: ${status}`);
+  return state;
+}
+```
+- **전후 비교.** 상세 화면의 버튼은 `state.nextActions().map(...)`으로 그리고, 서비스 검사는 `state.canTransitionTo(next)` 한 줄입니다. 화면과 서비스가 같은 규칙 객체를 쓰기 때문에 "버튼은 보이는데 저장은 거절" 같은 불일치가 생기지 않습니다.
+- **검증.** `tests/domain.test.js`의 State 테스트 5개(상태별 허용 행동 4개, 알 수 없는 상태에서 오류 1개)가 통과했습니다. 화면에서도 완료 상태에서 수정·기록 폼이 사라졌습니다. (부록 캡처 T7)
+- **한계.** 같은 규칙이 JS(State)와 Security Rules(`validTransition()`, `editable()`) 두 곳에 있어서 바꿀 때 둘 다 고쳐야 합니다. 또 `createPlanState`는 하위 클래스가 생성 메서드를 재정의하는 GoF의 정석 Factory Method라기보다, 생성 책임을 한 함수로 모은 단순 팩토리에 가깝습니다.
 
 ### 3.6 Factory — `PlanFactory`
 
-- **문제.** 폼에서 들어온 값은 모두 문자열이고 공백이 섞여 있을 수 있습니다. 반면 Security Rules는 `targetMinutes is int`, `memo is string`처럼 필드의 모양을 엄격하게 검사합니다.
-- **선택 이유.** 저장 객체 생성을 한 곳에서 처리합니다. 공백 제거, `Number` 변환, 기본값(과목 '기타', 상태 `todo`) 채우기가 모두 여기서 이뤄집니다. 그래서 Rules를 통과하는 모양이 항상 보장됩니다.
-- **검증.** `tests/domain.test.js`에서 출력 객체를 `toEqual`로 비교했습니다. `ownerId`가 없으면 예외가 납니다.
+- **문제.** 폼에서 들어온 값은 모두 문자열이고 공백이 섞여 있을 수 있습니다. 반면 Security Rules는 `targetMinutes is int`, `keys().hasOnly([...])`처럼 저장 객체의 모양을 엄격하게 검사합니다.
+- **선택 이유.** 저장 객체 생성을 한 곳에서 처리합니다. 공백 제거, `Number` 변환, 기본값(과목 '기타', 상태 `todo`) 채우기가 모두 여기서 이뤄져 Rules를 통과하는 모양이 항상 보장됩니다.
+- **다른 방법과의 차이.** 화면이나 서비스에서 객체 리터럴을 직접 만들면, 한 곳에서 `Number()` 변환을 빠뜨리거나 화면 전용 필드(예: `pending`)가 섞여 저장 단계에서 거절됩니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class PlanFactory {
+    +createPlan(input) Plan
+    +createPlanUpdate(input) PlanUpdate
+    +createRecord(input) Record
+  }
+  StudyPlanService ..> PlanFactory : 저장용 객체 요청
+  PlanFactory ..> Plan : 생성
+  PlanFactory ..> Record : 생성
+```
+
+- **핵심 코드** (`src/domain/planFactory.js` · `PlanFactory.createPlan`)
+```js
+createPlan({ ownerId, title, subject, memo, dueDate, targetMinutes }) {
+  if (!ownerId) throw new Error('ownerId 가 필요합니다.');
+  return {
+    ownerId,
+    title: clean(title),
+    subject: clean(subject) || '기타',
+    memo: clean(memo),
+    dueDate,
+    targetMinutes: Number(targetMinutes),
+    status: STATUS.TODO,
+  };
+}
+```
+- **전후 비교.** 저장 필드가 Factory에서만 정해지므로, Issue #1 수정 때 화면용 `pending` 값을 추가했어도 Firestore에 저장되지 않아 Security Rules를 고칠 필요가 없었습니다.
+- **검증.** `tests/domain.test.js` 2개: 출력 객체를 `toEqual`로 비교(공백 제거·숫자 변환·기본값), `ownerId`가 없으면 예외.
+- **한계.** 저장 필드를 추가하면 Factory, Adapter, Security Rules 세 곳을 함께 고쳐야 합니다.
 
 ### 3.7 Strategy — `PlanSorter`, `sortStrategies`
 
 - **문제.** 정렬 기준이 늘어날 때마다 `if (sort === 'dueDate') ... else if ...` 분기가 길어집니다.
-- **선택 이유.** 정렬 기준을 `{ label, compare }` 전략 객체로 분리했습니다. `PlanSorter`는 `strategy.compare`만 호출합니다. 정렬 드롭다운도 `sortStrategies` 목록에서 자동으로 만들어집니다.
-- **구조.** 화면(`DashboardPage`)은 정렬 기준이 바뀌면 `PlanSorter`의 전략만 교체합니다. 전략은 `dueDate`, `progress`, `lowProgress`, `recent`, `title` 5개입니다.
-- **검증.** 같은 Sorter에 전략만 바꿔 세 가지 순서가 나오는지 테스트했습니다. 원본 배열이 바뀌지 않는다는 것도 확인했습니다.
+- **선택 이유.** 정렬 기준을 `{ label, compare }` 전략 객체로 분리했습니다. `PlanSorter`(Context)는 어떤 기준인지 모른 채 `strategy.compare`만 호출합니다. 정렬 드롭다운도 `sortStrategies` 목록에서 자동으로 만들어집니다.
+- **다른 방법과의 차이.** `switch` 문은 기준을 추가할 때마다 정렬 함수와 드롭다운 두 곳을 고쳐야 하지만, 전략 객체는 목록에 항목 하나만 추가하면 됩니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class PlanSorter {
+    -strategy
+    +setStrategy(strategy)
+    +sort(items)
+  }
+  class SortStrategy {
+    <<interface>>
+    +label
+    +compare(a, b)
+  }
+  PlanSorter o-- SortStrategy
+  SortStrategy <|.. dueDate
+  SortStrategy <|.. progress
+  SortStrategy <|.. lowProgress
+  SortStrategy <|.. recent
+  SortStrategy <|.. title
+  DashboardPage ..> PlanSorter : 선택한 전략으로 생성
+```
+
+- **핵심 코드** (`src/domain/sortStrategies.js`, 사용: `src/pages/DashboardPage.jsx`)
+```js
+export class PlanSorter {
+  constructor(strategy = sortStrategies.dueDate) { this.strategy = strategy; }
+  setStrategy(strategy) { this.strategy = strategy; return this; }
+  sort(items) { return [...items].sort(this.strategy.compare); }  // 원본 유지
+}
+
+// DashboardPage.jsx
+const sorter = new PlanSorter(sortStrategies[sortKey]);
+```
+- **전후 비교.** 정렬 기준 5개(마감일 빠른 순, 달성률 높은 순, 달성률 낮은 순, 최근 등록 순, 제목 가나다 순)는 모두 `sortStrategies` 목록의 항목일 뿐이고, `PlanSorter`와 화면의 정렬 코드는 기준 개수와 관계없이 그대로입니다. 분기문 방식이었다면 기준마다 `else if`가 하나씩 늘어납니다.
+- **검증.** `tests/domain.test.js` 2개: 같은 Sorter에 전략만 바꿔 다른 순서가 나오는지, 원본 배열이 바뀌지 않는지 확인했습니다.
+- **한계.** 정렬처럼 단순한 기능에는 클래스 하나가 추가되는 만큼 코드량이 늘어납니다.
 
 ### 3.8 Chain of Responsibility — `Validator`, `chain()`
 
-- **문제.** 한 필드에 여러 검사가 순서대로 필요합니다. 학습 시간을 예로 들면 필수 → 정수 → 범위 → 하루 합계 순서입니다. if 문을 늘어놓으면 순서와 메시지가 섞이고 재사용하기도 어렵습니다.
+- **문제.** 한 필드에 여러 검사가 순서대로 필요합니다. 학습 시간을 예로 들면 필수 → 정수·범위 → 하루 합계(1440분) 순서입니다. if 문을 늘어놓으면 순서와 메시지가 섞이고 재사용하기 어렵습니다.
 - **선택 이유.** 검사기마다 `check()` 하나만 구현합니다. 실패하면 메시지를 돌려주고, 통과하면 다음 검사기에 넘깁니다. 검사기는 계획 폼과 기록 폼에서 같이 씁니다.
-- **핵심 코드.**
+- **다른 방법과의 차이.** 검사 함수 배열을 모두 실행하는 방식은 오류가 여러 개 쌓여 첫 번째 원인을 알려 주기 어렵습니다. 사슬은 첫 실패에서 멈추므로 필드마다 가장 중요한 메시지 하나만 보여 줍니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class Validator {
+    -next
+    +setNext(next) Validator
+    +validate(value, context)
+    #check(value, context)
+  }
+  Validator <|-- RequiredValidator
+  Validator <|-- MaxLengthValidator
+  Validator <|-- IntegerRangeValidator
+  Validator <|-- DateFormatValidator
+  Validator <|-- NotPastDateValidator
+  Validator <|-- NotFutureDateValidator
+  Validator <|-- DailyLimitValidator
+  Validator --> Validator : next
+```
+
+- **핵심 코드** (`src/domain/validation/validators.js` · `Validator.validate`, 사용: `planValidation.js`)
 ```js
 validate(value, context = {}) {
   const error = this.check(value, context);
   if (error) return error;
   return this.next ? this.next.validate(value, context) : null;
 }
+
+// planValidation.js — 학습 시간 사슬
+minutes: chain(
+  new RequiredValidator('학습 시간'),
+  new IntegerRangeValidator('학습 시간', LIMITS.RECORD_MIN, LIMITS.RECORD_MAX, '분'),
+  new DailyLimitValidator(LIMITS.RECORD_MAX),
+),
 ```
-- **검증.** 사슬이 첫 번째 실패 메시지만 반환하는지 확인했습니다. 마감일 지남, 소수 입력, 1440분 초과를 거절하는 것도 확인했습니다.
+- **전후 비교.** 검사 규칙이 사슬 정의 한 곳에 순서대로 보이므로, 규칙을 추가할 때 검사기 하나를 만들어 사슬에 끼우기만 하면 됩니다.
+- **검증.** `tests/domain.test.js` 6개: 사슬이 첫 실패 메시지만 반환, 정상 입력 통과, 빈 제목·지난 마감일·범위 밖 목표 거절, 소수·문자 거절, 수정 모드에서 지난 마감일 허용, 미래 날짜·하루 1440분 초과 거절. 화면에서도 필드별 오류를 확인했습니다. (부록 캡처 T6)
+- **한계.** 하루 합계 검사는 다른 기록을 알아야 해서 클라이언트에서만 합니다. Security Rules는 여러 문서의 합계를 계산할 수 없습니다.
 
 ### 3.9 Observer — `PlanStore`, `NotificationCenter`
 
-- **문제.** Firestore 실시간 구독(`onSnapshot`) 결과를 대시보드와 상세 화면이 함께 써야 합니다. 저장 성공이나 실패 알림도 어느 화면에서든 띄울 수 있어야 합니다.
-- **선택 이유.** Subject(`Observable`)가 구독자 목록을 관리합니다. 상태가 바뀌면 `notify()`로 구독자 모두에게 알립니다. React에서는 `useSyncExternalStore`로 구독합니다.
-- **구조.** Firestore `onSnapshot`이 `PlanStore.setState`를 호출하고, 이어서 `notify()`가 대시보드와 상세 화면을 다시 그립니다. 마찬가지로 `CommandInvoker`가 `NotificationCenter.push`를 호출하면 `notify()`가 `Toasts` 컴포넌트를 다시 그립니다.
-- **검증.** 구독을 해제한 뒤에는 알림이 가지 않는지 테스트했습니다(`tests/service.test.js`). 화면에서는 기록 추가, 계획 수정, 삭제 직후 대시보드의 요약 카드와 상세 화면의 달성률이 새로고침 없이 바로 바뀌는 것을 확인했습니다. (부록 캡처 T1-b, T1-c)
-- **한계.** 데이터가 많아지면 전체 목록을 매번 새로 계산합니다. 지금은 `useMemo`로 충분합니다.
+- **문제.** Firestore 실시간 구독(`onSnapshot`) 결과를 대시보드와 상세 화면이 함께 써야 하고, 저장 성공·실패 알림도 어느 화면에서든 띄울 수 있어야 합니다.
+- **선택 이유.** Subject(`Observable`)가 구독자 목록을 관리하다가 상태가 바뀌면 `notify()`로 모두에게 알립니다. React에서는 `useSyncExternalStore`로 구독합니다.
+- **다른 방법과의 차이.** 화면마다 `onSnapshot`을 따로 호출하면 같은 데이터를 중복 구독하고, props로 내려 주면 화면 구조가 바뀔 때마다 전달 경로를 고쳐야 합니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class Observable {
+    -listeners
+    +subscribe(listener) unsubscribe
+    +notify()
+  }
+  class PlanStore {
+    +getState()
+    +setState(patch)
+    +reset()
+  }
+  class NotificationCenter {
+    +getState()
+    +push(notification)
+  }
+  Observable <|-- PlanStore
+  Observable <|-- NotificationCenter
+  StudyPlanService --> PlanStore : onSnapshot 결과로 setState
+  CommandInvoker --> NotificationCenter : push
+  DashboardPage ..> PlanStore : 구독
+  PlanDetailPage ..> PlanStore : 구독
+  Toasts ..> NotificationCenter : 구독
+```
+
+- **핵심 코드** (`src/services/observable.js` · `Observable`, `PlanStore`)
+```js
+export class Observable {
+  #listeners = new Set();
+  subscribe = (listener) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);   // 구독 해제
+  };
+  notify() { for (const listener of this.#listeners) listener(); }
+}
+
+export class PlanStore extends Observable {
+  setState(patch) {
+    this.#state = { ...this.#state, ...patch };
+    this.notify();
+  }
+}
+```
+- **전후 비교.** 구독은 로그인 시 서비스에서 한 번만 시작하고, 화면은 `usePlanStore()`로 결과만 읽습니다. 화면을 추가해도 Firestore 코드를 건드리지 않습니다.
+- **검증.** `tests/service.test.js`에서 상태가 바뀌면 구독자에게 알리고, 해제 후에는 알리지 않는지 확인했습니다. 화면에서는 계획 추가·수정·삭제와 기록 추가 직후 요약 카드와 달성률이 새로고침 없이 바뀌었습니다. (부록 캡처 T1-a, T1-b, T1-c)
+- **한계.** 데이터가 바뀔 때마다 전체 목록을 다시 계산합니다. 지금 규모에서는 `useMemo`로 충분합니다.
 
 ### 3.10 Facade — `StudyPlanService`
 
-- **문제.** 기록 하나를 추가하려면 여러 단계를 거칩니다. 상태 확인(State) → 같은 날 합계 계산 → 검사(Chain) → 객체 생성(Factory) → 저장(Repository) → 상태 자동 전환 순서입니다. 이걸 화면에 쓰면 컴포넌트가 비대해집니다.
-- **선택 이유.** 서브시스템 앞에 단순한 창구를 하나 둡니다. 화면은 `addRecord(planId, input)` 한 줄만 압니다.
-- **핵심 코드.**
+- **문제.** 기록 하나를 추가하려면 상태 확인(State) → 같은 날 합계 계산 → 입력 검사(Chain) → 저장 객체 생성(Factory) → 저장(Repository) → 상태 자동 전환 순서를 거쳐야 합니다. 이걸 화면에 쓰면 컴포넌트가 비대해지고 화면마다 순서가 달라질 수 있습니다.
+- **선택 이유.** 서브시스템 앞에 단순한 창구를 하나 둡니다. 화면(정확히는 Command)은 `addRecord(planId, input)` 한 줄만 압니다.
+- **다른 방법과의 차이.** React 커스텀 훅에 같은 로직을 넣을 수도 있지만, 훅은 React 없이 테스트하기 어렵습니다. 일반 클래스로 두어 메모리 저장소를 주입해 테스트했습니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class StudyPlanService {
+    +start(uid)
+    +stop()
+    +createPlan(input)
+    +updatePlan(planId, input)
+    +changeStatus(planId, next)
+    +deletePlan(planId)
+    +addRecord(planId, input)
+    +deleteRecord(recordId)
+  }
+  Command ..> StudyPlanService : 호출
+  StudyPlanService ..> PlanState : 규칙 확인
+  StudyPlanService ..> Validator : 입력 검사
+  StudyPlanService ..> PlanFactory : 객체 생성
+  StudyPlanService --> Repository : 저장
+  StudyPlanService --> PlanStore : 구독 결과 반영
+```
+
+- **핵심 코드** (`src/services/studyPlanService.js` · `addRecord`, 일부 생략)
 ```js
 async addRecord(planId, input) {
-  const state = createPlanState(this.#requirePlan(planId).status);
+  this.#requireLogin();
+  const plan = this.#requirePlan(planId);
+  const state = createPlanState(plan.status);
   if (!state.canManageRecords()) throw new RuleViolationError(state.lockedReason());
+
   const errors = validateRecordInput(input, { today: this.today(), minutesOnSameDay: ... });
   if (hasErrors(errors)) throw new ValidationError(errors);
-  const recordId = await this.recordRepository.create(PlanFactory.createRecord({...}));
-  const next = state.statusAfterRecordAdded();
-  if (next !== plan.status) await this.planRepository.update(planId, { status: next });
+
+  const record = PlanFactory.createRecord({ ...input, ownerId: this.uid, planId });
+  const recordId = await this.recordRepository.create(record);
+
+  const nextStatus = state.statusAfterRecordAdded();       // 시작 전 → 진행 중
+  if (nextStatus !== plan.status) await this.planRepository.update(planId, { status: nextStatus });
   return recordId;
 }
 ```
-- **검증.** `tests/service.test.js`에 서비스 규칙 테스트 9개가 있습니다.
+- **전후 비교.** 화면 컴포넌트에는 검사·저장·상태 전환 코드가 없고, 버튼 클릭은 `invoker.run(new AddRecordCommand(...))` 한 줄입니다. 규칙을 바꿀 때 화면을 고칠 필요가 없습니다.
+- **검증.** `tests/service.test.js`의 Facade 테스트 9개: 계획 생성, 잘못된 입력 거절, 첫 기록 시 진행 중 전환, 완료 계획 수정·기록 거절, 허용되지 않은 상태 전환 거절, 진행 중 계획 삭제 불가, 하루 1440분 초과 거절, 다른 사용자 데이터 미포함, 로그아웃 후 요청 거절.
+- **한계.** 기능이 늘어나면 서비스 클래스 하나가 커집니다. 계획과 기록 서비스를 나누는 것을 다음 개선 후보로 둡니다.
 
 ### 3.11 Command — `CommandInvoker`, `*Command`
 
-- **문제.** 저장, 수정, 삭제마다 같은 처리가 반복됐습니다. try/catch, 로딩 표시, 성공·실패 알림이 매번 들어갔습니다. 또 "방금 한 작업 되돌리기"를 넣으려면 요청 정보를 어딘가에 남겨야 했습니다.
-- **선택 이유.** 요청을 `execute()`와 `undo()`를 가진 객체로 만들었습니다. Invoker는 모든 명령을 같은 방식으로 실행합니다. 성공 알림은 `await`가 끝난 뒤에만 띄우므로 실패한 작업을 성공처럼 보여주지 않습니다. 되돌릴 수 있는 명령은 알림에 '되돌리기' 버튼이 붙습니다.
-- **구조.** 화면은 `invoker.run(new AddRecordCommand(service, planId, values))`를 호출합니다. `CommandInvoker`가 명령의 `execute()`를 실행합니다. 명령은 Facade를 호출하고, 결과에 따라 `NotificationCenter`에 성공(되돌리기 버튼 포함) 또는 실패 알림을 보냅니다.
-- **검증.** 저장소에서 `permission-denied`를 강제로 발생시켜 실패 경로를 테스트했습니다. 이때 success 알림은 없고 error 알림만 1개 떴으며, 데이터는 그대로였습니다. 기록 추가와 계획 수정을 되돌리는 테스트도 통과했습니다. 실제 화면에서도 계획 추가·수정 알림에 '되돌리기' 버튼이 붙는 것과, 오프라인 저장 시 실패 알림만 뜨는 것을 확인했습니다. (부록 캡처 T1-a, B2)
+- **문제.** 저장·수정·삭제마다 try/catch, 로딩 표시, 성공·실패 알림이 반복됩니다. "방금 한 작업 되돌리기"를 넣으려면 요청 정보를 어딘가에 남겨야 합니다.
+- **선택 이유.** 요청을 `execute()`와 `undo()`를 가진 객체로 만들었습니다. Invoker가 모든 명령을 같은 방식으로 실행하고, 성공 알림은 `await`가 끝난 뒤에만 띄우므로 실패한 작업을 성공처럼 보여주지 않습니다. 되돌릴 수 있는 명령은 알림에 '되돌리기' 버튼이 붙습니다.
+- **다른 방법과의 차이.** 버튼 핸들러마다 try/catch를 쓰면 한 곳에서라도 성공 알림을 먼저 띄우는 실수가 생길 수 있습니다. Invoker 한 곳에 모아 그 규칙을 강제했습니다.
+- **구조.**
+
+```mermaid
+classDiagram
+  class Command {
+    +label
+    +execute()
+    +canUndo()
+    +undo()
+    +successMessage()
+  }
+  Command <|-- CreatePlanCommand
+  Command <|-- UpdatePlanCommand
+  Command <|-- ChangeStatusCommand
+  Command <|-- DeletePlanCommand
+  Command <|-- AddRecordCommand
+  Command <|-- DeleteRecordCommand
+  class CommandInvoker {
+    -history
+    +run(command)
+    +undo(command)
+  }
+  PlanDetailPage ..> CommandInvoker : run
+  CommandInvoker --> Command : execute
+  CommandInvoker --> NotificationCenter : 성공 또는 실패 알림
+  AddRecordCommand --> StudyPlanService : Receiver
+```
+
+- **핵심 코드** (`src/services/commands.js` · `CommandInvoker.run`)
+```js
+async run(command) {
+  try {
+    const result = await command.execute();      // 성공해야만 다음 줄로
+    this.history.push(command);
+    this.notifications.push({
+      type: 'success',
+      message: command.successMessage(),
+      action: command.canUndo() ? { label: '되돌리기', run: () => this.undo(command) } : null,
+    });
+    return { ok: true, result };
+  } catch (error) {
+    this.notifications.push({ type: 'error', message: `${command.label} 실패: ${toUserMessage(error)}` });
+    return { ok: false, error };
+  }
+}
+```
+- **전후 비교.** 화면의 저장 버튼에는 try/catch와 알림 코드가 없습니다. Issue #1에서 저장소가 오프라인 오류를 던지게 바꾸자, 화면 코드를 고치지 않아도 이 실패 경로로 알림이 떴습니다.
+- **검증.** `tests/service.test.js`의 Command 테스트 4개(성공 시 되돌리기 알림, 실패 시 성공 알림 없이 error 1개, 기록 추가 되돌리기, 계획 수정 되돌리기)와 `tests/writeGuard.test.js`의 오프라인 실패 알림 테스트가 통과했습니다. 화면에서도 추가·수정 알림의 '되돌리기'와 오프라인 실패 알림을 확인했습니다. (부록 캡처 T1-a, T1-b, B2)
 - **한계.** 상태 전환과 삭제는 되돌리기를 지원하지 않습니다. 상태 전환 규칙상 거꾸로 돌아갈 수 없는 경우가 있고, 삭제된 문서는 원래 ID 그대로 다시 만들 수 없기 때문입니다.
 
 ---
@@ -313,7 +625,7 @@ npm test → Test Files 4 passed, Tests 43 passed
 | `tests/singleton.test.js` | Singleton 인스턴스 1개 유지, 직접 생성 차단 |
 | `tests/writeGuard.test.js` | 오프라인 즉시 실패, 응답 시간 초과, 권한 오류 전달, 오류 문구, 실패 시 성공 알림 없음 |
 
-GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm test → npm run build`를 실행합니다. PR #2에서 `CI / test-and-build`가 27초 만에 통과했습니다. (부록 캡처 CI)
+GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm test → npm run build`를 실행합니다. PR #2에서 `CI / test-and-build`가 27초 만에 통과했습니다. (부록 캡처 G1, G2)
 
 ### 화면·권한 검증
 
@@ -341,7 +653,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 | 기록 추가 | 통과. 60분 추가 → "60분 학습 기록을 추가했습니다" 알림, 30분 → 1시간 30분, 5% → 15% |
 | 상세 페이지(`/plans/<id>`)에서 새로고침 시 404 없이 표시 | 통과. nginx `try_files ... /index.html` 설정 |
 | 새로고침·재로그인 → 데이터 유지 | 통과. 대시보드 누적 학습 1시간 30분, 기록 2건 유지 |
-| Firebase 승인된 도메인 | `s.jedutools.io` 추가 |
+| Firebase 승인된 도메인 | `s.jedutools.io` 추가 (부록 캡처 D3) |
 
 **배포 중 겪은 문제.** 처음 배포했을 때 화면이 하얗게 나왔습니다. HTML은 받았지만 JS·CSS 요청이 403으로 거절됐습니다. Windows에서 `scp`로 올리면서 `assets` 폴더 권한이 `drwx------`로 만들어져 nginx가 읽을 수 없었기 때문입니다. `chmod 755`(폴더)와 `chmod 644`(파일)로 고쳤고, 재배포 때 빠뜨리지 않도록 `docs/JCLOUD_DEPLOY.md`에 단계를 추가했습니다.
 
@@ -353,6 +665,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 |-------|------|------|
 | #1 | 오프라인에서 기록을 저장하면 성공처럼 표시되고 실패 알림이 없음 | PR #2에서 수정 (`writeGuard`, `pending` 표시, 테스트 6개 추가), 재검증 통과 |
 | #3 | 회원가입 직후 상단에 이름 대신 이메일이 표시됨 | 첫 push 전 로컬 테스트에서 발견해 초기 커밋 `646e1cf`에서 수정. 오류 기록을 위해 사후에 Issue로 남김 |
+| #4 | JCloud 배포 후 화면이 하얗게 나옴 (JS·CSS 403) | `assets` 폴더 권한 수정(chmod 755/644), 배포 문서에 단계 추가. PR #5 |
 
 ### 알려진 한계
 
@@ -374,8 +687,11 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 | 3 | `fix/offline-save` 브랜치에서 수정 | 커밋 `ed54e0f`(쓰기 보호), `e9604ce`(저장 대기 표시), `b25b74b`(테스트) |
 | 4 | PR 작성, CI 통과 후 병합 | PR #2 (변경 이유, 변경 내용, 확인 결과, 한계 기록), 병합 커밋 `2b9390e` |
 | 5 | 초기 구현 전 발견·수정한 오류 기록 | Issue #3 |
+| 6 | JCloud 배포 중 하얀 화면(JS·CSS 403) 발견·해결 | Issue #4 |
+| 7 | 보고서·캡처·배포 문서 추가 | PR #5 (Closes #4), 병합 커밋 `0f4b591` |
+| 8 | 보고서 점검: 패턴별 구조도·핵심 코드·전후 비교·한계 보완, 사실과 다른 문장 수정 | PR #6 |
 
-(부록 캡처 G1)
+(부록 캡처 G1, G2)
 
 ### AI·외부 자료 활용과 직접 한 일
 
@@ -420,14 +736,14 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 **T1-c** 계획 삭제 후 대시보드(전체 계획 1)와 삭제 알림
 ![T1-c](images/T1-c.png)
 
-**T1-d** 기록 30분 추가 후 5%, 완료 처리 후 "완료" 상태
+**T1-d** 기록 30분 추가 후 30분·5%, 상태 "진행 중" (완료 처리 후 화면은 T7)
 ![T1-d](images/T1-d.png)
 
 **T2** 새로고침 후에도 완료 상태와 기록 유지
 ![T2](images/T2.png)
 
 ### 접근 권한
-**T3** 로그아웃 상태에서 계획 주소 입력 → `/login`으로 이동
+**T3** 로그아웃 상태에서 계획 주소를 직접 입력(위) → `/login`으로 이동(아래)
 ![T3](images/T3.png)
 
 **T4** B 계정으로 A의 계획 주소 접속 → "계획을 찾을 수 없습니다"
@@ -439,7 +755,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 **R2** Rules Playground: B의 UID로 `get` → 거부 (15행 `isOwner`)
 ![R2](images/R2.png)
 
-**R3** Rules Playground: B의 UID로 `update` → 거부
+**R3** Rules Playground: B의 UID로 `update` → 거부 (위: 결과 배너와 요청 데이터, 아래: 입력한 B의 UID)
 ![R3](images/R3.png)
 
 **R4** Rules Playground: A의 UID로 완료된 계획 `delete` → 거부 (`== 'todo'`)
@@ -463,11 +779,11 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 ![B2](images/B2.png)
 
 ### 개발 과정
-**CI** PR #2 GitHub Actions 통과
-![CI](images/G1.png)
-
-**G1** PR #2 (커밋 3개, CI 통과, 병합 전)
+**G1** PR #2: 커밋 3개, GitHub Actions `CI / test-and-build` 통과 (병합 전 화면)
 ![G1](images/G1.png)
+
+**G2** Issue 목록: #1, #3 (이후 #4 추가), 모두 bug 라벨·Closed
+![G2](images/G2.png)
 
 ### JCloud 배포
 **D0** 첫 배포 직후: JS·CSS가 403으로 거절되어 화면이 하얗게 나온 상태 (권한 수정 전)
@@ -478,3 +794,6 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 
 **D2** JCloud 주소 상세 화면에서 기록 추가 후 15%
 ![D2](images/D2.png)
+
+**D3** Firebase Authentication 승인된 도메인에 배포 주소 `s.jedutools.io` 추가
+![D3](images/D3.png)

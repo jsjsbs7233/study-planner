@@ -1,7 +1,7 @@
 # Term Project 보고서 — 학습 계획 관리 서비스 (스터디 플래너)
 
 - 이름/학번: 202312635 김우현
-- GitHub: https://github.com/jsjsbs7233/study-planner / 제출 커밋 SHA: 【 】
+- GitHub: https://github.com/jsjsbs7233/study-planner / 제출 커밋 SHA: LMS 제출란 참고
 - JCloud 주소: http://s.jedutools.io:22071 (Ubuntu 24.04 + nginx, 인스턴스 내부 IP 10.0.2.71)
 - 시연 영상: https://youtu.be/hXqS6mBCXko
 - 테스트 계정: LMS 제출란에 기재 (계정 A = 데이터 소유자, 계정 B = 다른 사용자)
@@ -690,6 +690,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 push와 PR마다 `npm ci → npm t
 | 6 | JCloud 배포 중 하얀 화면(JS·CSS 403) 발견·해결 | Issue #4 |
 | 7 | 보고서·캡처·배포 문서 추가 | PR #5 (Closes #4), 병합 커밋 `0f4b591` |
 | 8 | 보고서 점검: 패턴별 구조도·핵심 코드·전후 비교·한계 보완, 사실과 다른 문장 수정 | PR #6 |
+| 9 | README 배포 주소·테스트 수·채점용 정보 갱신 | PR #7 |
 
 (부록 캡처 G1, G2)
 

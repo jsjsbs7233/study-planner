@@ -6,11 +6,12 @@
 
 | 항목 | 내용 |
 |------|------|
-| 배포 주소 | `http://<JCloud 주소>` ← 배포 후 채우기 |
+| 배포 주소 | http://s.jedutools.io:22071 (JCloud, Ubuntu 24.04 + nginx) |
+| 시연 영상 | https://youtu.be/hXqS6mBCXko |
 | 프런트엔드 | React 19 + Vite, React Router |
 | 인증 | Firebase Authentication (이메일/비밀번호) |
 | 데이터 | Cloud Firestore + Security Rules |
-| 테스트 | Vitest (단위 테스트 36개) |
+| 테스트 | Vitest (단위 테스트 43개) |
 | CI | GitHub Actions (테스트 + 빌드) |
 | 배포 | JCloud (Ubuntu + nginx) |
 
@@ -22,6 +23,7 @@
 - **대시보드**: 전체/진행 중/완료 개수, 평균 달성률, 누적 학습 시간, 마감 지난 계획 수를 보여줍니다.
 - **필터·정렬**: 상태별 탭과 정렬 기준(마감일, 달성률, 최근 등록, 제목)을 고를 수 있습니다.
 - **되돌리기**: 계획 추가·수정과 기록 추가는 알림에서 바로 되돌릴 수 있습니다.
+- **저장 실패 처리**: 오프라인이거나 서버가 응답하지 않으면 저장하지 않고 실패 알림을 띄웁니다. 서버에 아직 반영되지 않은 항목은 "저장 대기"로 표시하고 달성률에서 뺍니다. (Issue #1, PR #2)
 
 ## 서비스 규칙
 
@@ -142,19 +144,24 @@ records/{recordId}
 ## 테스트
 
 ```
-tests/domain.test.js     State, Chain, Factory, Strategy, 달성률, 날짜
-tests/service.test.js    Facade(서비스 규칙), Observer, Command(성공/실패/되돌리기)
-tests/singleton.test.js  Singleton (같은 인스턴스, new 금지)
+tests/domain.test.js      State, Chain, Factory, Strategy, 달성률(저장 대기 제외), 날짜   21개
+tests/service.test.js     Facade(서비스 규칙), Observer, Command(성공/실패/되돌리기)     14개
+tests/singleton.test.js   Singleton (같은 인스턴스, new 금지)                            2개
+tests/writeGuard.test.js  오프라인·무응답 저장 실패 처리 (Issue #1)                       6개
 ```
 
 `StudyPlanService`는 저장소를 생성자로 주입받습니다. 그래서 테스트에서는 Firestore 대신 메모리 저장소(`tests/fakes.js`)를 넣어 네트워크 없이 서비스 규칙을 검증합니다.
 
 ## 채점용 정보
 
-- 테스트 계정은 LMS 제출란에 적습니다. 저장소에는 넣지 않습니다.
+- 접속 주소: http://s.jedutools.io:22071 (http로 접속, Chrome 주소창의 "주의 요함"은 https가 아니라서 뜨는 표시입니다)
+- 테스트 계정은 LMS 제출란에 적습니다. 저장소에는 넣지 않습니다. 계정 A는 데이터 소유자, 계정 B는 권한 확인용 다른 사용자입니다.
+- 시연 영상: https://youtu.be/hXqS6mBCXko
 - 기능 확인 순서:
-  1. 로그인
-  2. 새 계획 추가
-  3. 상세 화면에서 기록 추가 (자동으로 진행 중이 됨)
+  1. 계정 A로 로그인
+  2. 새 계획 추가 (빈 제목이나 목표 5분을 넣으면 필드별 오류 표시)
+  3. 상세 화면에서 기록 추가 (달성률 자동 계산, 자동으로 진행 중이 됨)
   4. 완료 처리 (수정·기록 버튼이 사라짐)
   5. 새로고침과 재로그인 후 데이터가 남아 있는지 확인
+  6. 상세 화면 주소를 복사한 뒤 로그아웃하고 계정 B로 로그인해 그 주소로 접속 → "계획을 찾을 수 없습니다"
+- 검증 결과와 캡처: [docs/REPORT_DRAFT.md](docs/REPORT_DRAFT.md) 4장과 부록
